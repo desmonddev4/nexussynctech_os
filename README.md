@@ -1,0 +1,44 @@
+# Nexus Sync Tech Client Portal
+
+The portal uses a React/Vite frontend on Vercel, Supabase Auth and Postgres for real accounts and records, Vercel Node functions for privileged operations, and Paystack-hosted checkout for GHS card and mobile-money payments. It does not seed or fall back to demo customer or payment data.
+
+## Local setup
+
+1. Install Node.js 20 or newer and run `npm install`.
+2. Create a Supabase project. Copy `.env.example` to `.env.local` and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`. Set the server-side `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` as well. Never prefix a secret or service-role key with `VITE_`.
+3. Apply `supabase/migrations/20261224000000_initial_schema.sql`, then `supabase/migrations/20261227000000_recurring_card_authorizations.sql`, using the Supabase SQL Editor or Supabase CLI.
+4. In Supabase Auth, disable public sign-ups and create the initial administrator account. Promote that account once in the SQL Editor:
+
+   ```sql
+   update public.profiles p
+   set role = 'admin'
+   from auth.users u
+   where p.id = u.id
+     and lower(u.email) = lower('your-admin@example.com');
+   ```
+
+5. Add Paystack test credentials to `.env.local`: `PAYSTACK_SECRET_KEY` and (when enabled for the integration) `PAYSTACK_WEBHOOK_SECRET`. Set `APP_BASE_URL` to the Vercel app origin, or `http://localhost:3000` when testing with `vercel dev`.
+6. Generate a separate `CRON_SECRET` and add it to `.env.local` and Vercel. Vercel Cron sends this value as a bearer token to the hourly website-check endpoint.
+7. Run `npm run check-env` to validate configuration names and URL formats. It never prints secret values.
+8. Run `npm run dev` for the Vite UI. To exercise Vercel API functions locally, install/use the Vercel CLI and run `vercel dev` from the project root.
+9. Run `npm test`, `npm run typecheck`, and `npm run build`.
+
+Supabase's default email sender is intended for testing. Configure a production SMTP provider, invite redirect URLs, and allowed site URLs before inviting real clients.
+
+## Vercel deployment
+
+Import the project into Vercel with the repository root as the project root. The Vite build produces `dist/`; API handlers in `api/` become Vercel Functions. Add all variables from `.env.example` to Vercel's production environment. Set `APP_BASE_URL` to the production HTTPS origin and register `https://<your-domain>/api/payments/webhook` in the Paystack dashboard. Do not deploy with test credentials when accepting live payments.
+
+Vercel Node Functions support the Paystack API and webhook flow. Supabase Free is suitable for initial setup, but its projects can pause after a week without activity and include 500 MB of database storage; use an always-on paid Supabase plan and configure backups before relying on the portal for business operations.
+
+## Initial data and workflow
+
+- Admins invite clients from **Clients**; the invited client accepts the Supabase Auth email before signing in.
+- Admins add websites and recurring services to a client. Website checks are on demand and only allow HTTPS hosts resolving exclusively to public IP addresses. Supabase Realtime publishes record changes to connected portal sessions.
+- Admins issue an invoice from a service. The invoice amount is snapshotted from that service when issued.
+- A client starts payment from an open invoice. The server loads the invoice and authenticated client from Supabase, creates a pending payment, and initializes Paystack in minor currency units. The browser is redirected to Paystack's hosted checkout.
+- The Paystack callback is verified against Paystack's API, and signed webhooks are checked against the raw request body. Database functions reconcile payments idempotently and mark invoices paid only after Paystack confirms the amount and currency.
+- A client can add a reusable Paystack card authorization from Profile. The browser never receives or stores card numbers. Automatic charging is disabled until a reusable authorization exists and the client explicitly enables it.
+- Vercel's hourly recurring cron checks due services, creates open invoices, and charges saved authorizations. The cron is authorized with `CRON_SECRET` and only charges clients who have explicitly enabled automatic payments.
+
+Keep the Paystack secret, webhook signing secret, and Supabase service-role key in server-side Vercel environment variables only. The webhook endpoint is public by design; it rejects unsigned requests.

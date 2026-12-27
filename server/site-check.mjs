@@ -1,0 +1,91 @@
+import { lookup } from 'node:dns/promises';
+import { request as httpsRequest } from 'node:https';
+import ipaddr from 'ipaddr.js';
+
+const TIMEOUT_MS = 8_000;
+
+export class UnsafeWebsiteUrlError extends Error {}
+
+function publicAddress(address) {
+  try {
+    return ipaddr.process(address).range() === 'unicast';
+  } catch {
+    return false;
+  }
+}
+
+export async function validatePublicHttpsUrl(value, resolveHost = lookup) {
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new UnsafeWebsiteUrlError('Website URL is not valid.');
+  }
+  if (
+    url.protocol !== 'https:' ||
+    !url.hostname ||
+    url.username ||
+    url.password ||
+    (url.port && url.port !== '443')
+  ) {
+    throw new UnsafeWebsiteUrlError('Website checks require a public HTTPS URL on port 443.');
+  }
+
+  let addresses;
+  try {
+    addresses = await resolveHost(url.hostname, { all: true, verbatim: true });
+  } catch {
+    return { url, address: null };
+  }
+  if (
+    !Array.isArray(addresses) ||
+    addresses.length === 0 ||
+    addresses.some((entry) => !publicAddress(entry.address))
+  ) {
+    throw new UnsafeWebsiteUrlError('Website hostname must resolve only to public IP addresses.');
+  }
+  return { url, address: addresses[0] };
+}
+
+function requestStatus(url, address, method) {
+  return new Promise((resolve, reject) => {
+    const request = httpsRequest(
+      {
+        hostname: url.hostname,
+        port: 443,
+        method,
+        path: `${url.pathname}${url.search}`,
+        servername: url.hostname,
+        headers: { 'User-Agent': 'NexusSyncTech-Website-Monitor/1.0' },
+        lookup: (_hostname, _options, callback) => callback(null, address.address, address.family),
+        timeout: TIMEOUT_MS,
+      },
+      (response) => {
+        const statusCode = response.statusCode ?? 0;
+        response.destroy();
+        resolve(statusCode);
+      },
+    );
+    request.once('timeout', () => request.destroy(new Error('Website check timed out.')));
+    request.once('error', reject);
+    request.end();
+  });
+}
+
+export async function checkWebsite(value) {
+  const { url, address } = await validatePublicHttpsUrl(value);
+  if (!address) return { online: false, message: 'Website hostname could not be resolved.' };
+  let statusCode;
+  try {
+    statusCode = await requestStatus(url, address, 'HEAD');
+    if (statusCode === 405 || statusCode === 501) {
+      statusCode = await requestStatus(url, address, 'GET');
+    }
+  } catch {
+    return { online: false, message: 'Website did not respond before the check timed out.' };
+  }
+  return {
+    online: statusCode >= 200 && statusCode < 400,
+    message: statusCode ? `HTTP ${statusCode}` : 'The website returned no HTTP status.',
+  };
+}

@@ -1,0 +1,130 @@
+export type Json =
+  | string
+  | number
+  | boolean
+  | null
+  | { [key: string]: Json | undefined }
+  | Json[];
+
+type Table<Row, Insert = Partial<Row>, Update = Partial<Insert>> = {
+  Row: Row;
+  Insert: Insert;
+  Update: Update;
+  Relationships: [];
+};
+
+export type Profile = {
+  id: string;
+  full_name: string;
+  role: 'admin' | 'client';
+  phone: string | null;
+  created_at: string;
+};
+
+export type Client = {
+  id: string;
+  auth_user_id: string;
+  name: string;
+  email: string;
+  phone: string | null;
+  auto_charge_enabled: boolean;
+  created_at: string;
+};
+
+export type PaymentAuthorization = {
+  id: string;
+  client_id: string;
+  authorization_code: string;
+  reusable: boolean;
+  card_type: string | null;
+  last4: string | null;
+  exp_month: string | null;
+  exp_year: string | null;
+  bank: string | null;
+  account_name: string | null;
+  email: string | null;
+  active: boolean;
+  created_at: string;
+};
+
+export type Website = {
+  id: string;
+  client_id: string;
+  name: string;
+  url: string;
+  status: 'unknown' | 'online' | 'offline';
+  checked_at: string | null;
+  check_message: string | null;
+  created_at: string;
+};
+
+export type Service = {
+  id: string;
+  client_id: string;
+  website_id: string | null;
+  name: string;
+  amount_minor: number;
+  currency: 'GHS';
+  billing_interval: 'monthly' | 'yearly' | 'one-time';
+  next_due_on: string;
+  active: boolean;
+  created_at: string;
+};
+
+export type Invoice = {
+  id: string;
+  client_id: string;
+  service_id: string;
+  amount_minor: number;
+  currency: 'GHS';
+  due_on: string;
+  status: 'open' | 'paid' | 'cancelled';
+  created_at: string;
+};
+
+export type Payment = {
+  id: string;
+  client_id: string;
+  invoice_id: string;
+  reference: string;
+  amount_minor: number;
+  currency: 'GHS';
+  status: 'pending' | 'paid' | 'failed';
+  paid_at: string | null;
+  created_at: string;
+};
+
+export type Database = {
+  public: {
+    Tables: {
+      profiles: Table<Profile, Pick<Profile, 'id'> & Partial<Profile>>;
+      clients: Table<Client, Omit<Client, 'id' | 'created_at' | 'auto_charge_enabled'> & Partial<Pick<Client, 'auto_charge_enabled'>>>;
+      websites: Table<Website, Omit<Website, 'id' | 'created_at' | 'status' | 'checked_at' | 'check_message'> & Partial<Pick<Website, 'status' | 'checked_at' | 'check_message'>>>;
+      services: Table<Service, Omit<Service, 'id' | 'created_at' | 'currency' | 'active'> & Partial<Pick<Service, 'currency' | 'active'>>>;
+      invoices: Table<Invoice, Omit<Invoice, 'id' | 'created_at' | 'status' | 'currency'> & Partial<Pick<Invoice, 'status' | 'currency'>>>;
+      payments: Table<Payment, Omit<Payment, 'id' | 'created_at' | 'paid_at'> & Partial<Pick<Payment, 'status' | 'paid_at'>>>;
+      payment_authorizations: Table<PaymentAuthorization, Omit<PaymentAuthorization, 'id' | 'created_at'>>;
+    };
+    Views: Record<string, never>;
+    Functions: {
+      create_invoice_for_service: {
+        Args: { p_service_id: string; p_due_on?: string };
+        Returns: Invoice[];
+      };
+      create_pending_payment: {
+        Args: { p_user_id: string; p_invoice_id: string; p_reference: string };
+        Returns: string;
+      };
+      confirm_paystack_payment: {
+        Args: { p_reference: string; p_amount_minor: number; p_currency: string };
+        Returns: boolean;
+      };
+      mark_paystack_payment_failed: {
+        Args: { p_reference: string };
+        Returns: undefined;
+      };
+    };
+    Enums: Record<string, never>;
+    CompositeTypes: Record<string, never>;
+  };
+};

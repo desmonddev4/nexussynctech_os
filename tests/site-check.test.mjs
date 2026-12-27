@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { validatePublicHttpsUrl } from '../server/site-check.mjs';
+
+const publicDns = async () => [{ address: '93.184.216.34', family: 4 }];
+
+test('accepts HTTPS URLs whose DNS results are public', async () => {
+  const target = await validatePublicHttpsUrl('https://example.com/health?full=1', publicDns);
+  assert.equal(target.url.hostname, 'example.com');
+  assert.equal(target.address.address, '93.184.216.34');
+});
+
+test('rejects non-HTTPS, alternate-port, credentialed, and malformed targets', async () => {
+  for (const value of [
+    'http://example.com',
+    'https://example.com:8443',
+    'https://user:pass@example.com',
+    'not a url',
+  ]) {
+    await assert.rejects(() => validatePublicHttpsUrl(value, publicDns));
+  }
+});
+
+test('rejects private, loopback, link-local, and mixed public/private DNS answers', async () => {
+  for (const address of ['127.0.0.1', '10.0.0.5', '169.254.10.20', '::1', 'fd00::5']) {
+    await assert.rejects(
+      () => validatePublicHttpsUrl('https://example.com', async () => [{ address, family: address.includes(':') ? 6 : 4 }]),
+    );
+  }
+  await assert.rejects(() =>
+    validatePublicHttpsUrl('https://example.com', async () => [
+      { address: '93.184.216.34', family: 4 },
+      { address: '10.0.0.1', family: 4 },
+    ]),
+  );
+});
